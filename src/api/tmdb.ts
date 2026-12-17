@@ -186,3 +186,8 @@ export function clearLocalCaches() {
   saveCache(tmdbCache);
   saveConfirmedMap({});
 }
+
+export async function fetchSeasonEpisodes(id: number, season: number) {
+  const data = await tmdbFetch('/tv/' + id + '/season/' + season, { language: 'en-US' });
+  return data.episodes as { name: string; episode_number: number }[];
+}

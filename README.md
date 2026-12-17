@@ -63,6 +63,7 @@ For a deep dive into the project's architecture, APIs, and overall structure, pl
 
 ## Usage
 
+- **Netflix:** select `NetflixViewingHistory.csv` from your profile’s viewing activity. The preset reads English `Title,Date` rows with US dates (M/D/YY or M/D/YYYY). Review the movie and series matches before exporting your .mdv file. Season, Book and Part numbers are treated as seasons. Limited series and recognizable episodes without season labels default to season 1. Four distinct subtitles sharing a prefix also suggest a series, so franchises and short histories can be misclassified. At export, named episodes are matched against the confirmed show's English TMDB season. If any names are missing or ambiguous, you can cancel or export without those episodes.
 - **TV Time:** select your TV Time personal data ZIP (you will be asked for the password from the second email) or the extracted CSV files; they are detected and pre-mapped automatically. See [docs/tvtime-import.md](docs/tvtime-import.md).
 
 - Configure your file mapping with the intelligent Setup step.

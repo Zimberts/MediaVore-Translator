@@ -1,3 +1,4 @@
+import { convertNetflixHistory, isNetflixHistory } from '../importers/netflix';
 import React, { useRef, useState } from 'react';
 import { useAppContext } from '../contexts/AppContext';
 import { parseByFilename, parseZipEntries, autoSuggestMapping, readZipEntries, ZipPasswordError } from '../utils/parsers';
@@ -38,8 +39,7 @@ export function SetupPanel({ onFinish }: { onFinish: () => void }) {
         }
     };
 
-    // A TV Time export is converted as a whole into pre-mapped datasets
-    const tryImportTVTime = async (files: File[], zipEntries: Map<File, RawFile[]>): Promise<boolean> => {
+    const tryImportPreset = async (files: File[], zipEntries: Map<File, RawFile[]>): Promise<boolean> => {
         const raw: RawFile[] = [];
         for (const file of files) {
             if (zipEntries.has(file)) {
@@ -48,20 +48,24 @@ export function SetupPanel({ onFinish }: { onFinish: () => void }) {
                 raw.push({ name: file.name, text: await readFileText(file) });
             }
         }
-        if (!isTVTimeExport(raw.map(f => f.name))) return false;
-
-        const datasets = convertTVTimeExport(raw);
-        if (datasets.length === 0) {
-            setError('TV Time export detected, but no viewing history was found in it.');
-            return true;
+        const histories = raw.filter(f => isNetflixHistory(f.name));
+        if (!histories.length && !isTVTimeExport(raw.map(f => f.name))) return false;
+        if (histories.length && (histories.length !== raw.length || files.some(f => !isZip(f) && !isNetflixHistory(f.name)))) {
+            throw new Error('Load Netflix viewing history separately from other files.');
         }
+        const source = histories.length ? 'Netflix' : 'TV Time';
+        const datasets = histories.length
+            ? histories.flatMap(f => convertNetflixHistory(f.text, 'Netflix/' + f.name))
+            : convertTVTimeExport(raw);
+        if (!datasets.length) throw new Error(source + ' export detected, but no viewing history was found.');
         const names = new Set(datasets.map(d => d.fileName));
         for (const d of datasets) updateFileMapping(d.fileName, d.mapping);
         setParsedFiles([
             ...parsedFiles.filter(f => !names.has(f.fileName)),
             ...datasets.map(({ fileName, headers, rows, category }) => ({ fileName, headers, rows, category })),
         ]);
-        setNotice(`TV Time export detected: ${datasets.map(d => `${d.fileName.split('/').pop()} (${d.rows.length})`).join(', ')}. Mappings are preset.`);
+        setNotice(`${source} export detected: ${datasets.map(d => `${d.fileName.split('/').pop()} (${d.rows.length})`).join(', ')}. Mappings are preset.` +
+            (histories.length ? ' Review inferred titles. Named episodes are matched on export.' : ''));
         return true;
     };
 
@@ -84,7 +88,12 @@ export function SetupPanel({ onFinish }: { onFinish: () => void }) {
             }
         }
 
-        if (await tryImportTVTime(files, zipEntries)) return;
+        try {
+            if (await tryImportPreset(files, zipEntries)) return;
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Failed to read import.');
+            return;
+        }
 
         const newParsedFiles: typeof parsedFiles = [];
         let hasError = false;
@@ -198,6 +207,7 @@ export function SetupPanel({ onFinish }: { onFinish: () => void }) {
                             >
                                 Choose CSV / JSON / ZIP / MDV
                             </button>
+                            <p className="mt-2 text-sm text-gray-600">Automatic presets for TV Time and NetflixViewingHistory.csv. Load one service at a time.</p>
                         </div>
                         {parsedFiles.length > 0 && (
                             <div className="mt-2 text-sm text-gray-600 bg-gray-100 p-3 rounded w-full flex-1 overflow-y-auto">
