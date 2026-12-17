@@ -1,8 +1,9 @@
+import { matchEpisode, SeasonEpisode } from '../importers/netflix';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import JSZip from 'jszip';
 import { useAppContext } from '../contexts/AppContext';
 import { TitleCard } from './TitleCard';
-import { TMDBResult, searchTMDB, fetchDetails, findByTVDB } from '../api/tmdb';
+import { TMDBResult, searchTMDB, fetchDetails, fetchSeasonEpisodes, findByTVDB } from '../api/tmdb';
 import { buildRowKey } from '../utils/rowKey';
 import { scrapeData } from '../api/scrape';
 
@@ -225,20 +226,22 @@ export function MatchContainer() {
             let listPositions: Record<string, number> = {};
             const exportDedupe = new Set<string>();
 
-            parsedFiles.forEach(file => {
+            const seasons = new Map<string, SeasonEpisode[]>();
+            const unresolved: string[] = [];
+            for (const file of parsedFiles) {
                 const currentMapping = fileMappings[file.fileName];
-                if (!currentMapping || (!currentMapping.title && !currentMapping.scrapeUrlColumn)) return;
+                if (!currentMapping || (!currentMapping.title && !currentMapping.scrapeUrlColumn)) continue;
 
                 const category = (currentMapping.category || file.category || '').toLowerCase();
 
-                file.rows.forEach(row => {
+                for (const row of file.rows) {
                     const info = buildRowKey(row, currentMapping);
-                    if (!info) return;
+                    if (!info) continue;
                     const { key } = info;
                     const isTv = info.type === 'tv';
 
                     const confirmed = confirmedMap[key];
-                    if (!confirmed) return;
+                    if (!confirmed) continue;
 
                     let dateStr = row[currentMapping.date] || '';
                     if (dateStr && dateStr.includes('/')) {
@@ -259,11 +262,23 @@ export function MatchContainer() {
                     const type = isTv ? 'tv' : 'movie';
 
                     const seasonNumber = (isTv && currentMapping.season) ? parseInt(row[currentMapping.season], 10) || '' : '';
-                    const episodeNumber = (isTv && currentMapping.episode) ? parseInt(row[currentMapping.episode], 10) || '' : '';
+                    let episodeNumber = (isTv && currentMapping.episode) ? parseInt(row[currentMapping.episode], 10) || '' : '';
+
+                    if (isTv && seasonNumber && !episodeNumber && row.netflixEpisode && currentMapping.episode === 'episode') {
+                        const seasonKey = tmdbId + '/' + seasonNumber;
+                        if (!seasons.has(seasonKey)) {
+                            seasons.set(seasonKey, await fetchSeasonEpisodes(tmdbId, seasonNumber));
+                        }
+                        episodeNumber = matchEpisode(row.netflixEpisode, seasons.get(seasonKey)!) || '';
+                        if (!episodeNumber) {
+                            unresolved.push(info.title + ' S' + seasonNumber + ': ' + row.netflixEpisode);
+                            continue;
+                        }
+                    }
 
                     // Deduplicate identical combinations of title, episode, date, and exact list type
                     const dedupeKey = `${tmdbId}-${type}-${seasonNumber}-${episodeNumber}-${category}-${dateStr}`;
-                    if (exportDedupe.has(dedupeKey)) return;
+                    if (exportDedupe.has(dedupeKey)) continue;
                     exportDedupe.add(dedupeKey);
 
                     const title = confirmed.name || confirmed.title;
@@ -307,8 +322,16 @@ export function MatchContainer() {
                             listName, tmdbId, type, title, position: listPositions[listName]++
                         });
                     }
-                });
-            });
+                }
+            }
+
+            if (unresolved.length && !window.confirm(
+                unresolved.length + ' Netflix episodes could not be matched. Examples:\n' +
+                unresolved.slice(0, 5).join('\n') + '\nExport without these episodes?'
+            )) {
+                setIsExporting(false);
+                return;
+            }
 
             const escapeCSV = (val: any) => {
                 if (val === null || val === undefined) return '';
